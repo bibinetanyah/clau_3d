@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Retro Black Hole — Voronoi Shatter</title>
+
+  <!-- Google Fonts: 레트로 SF 느낌 -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Share+Tech+Mono&display=swap" rel="stylesheet" />
+
+  <style>
+    /* ── 전역 리셋 & 변수 ─────────────────────────────── */
+    *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+    :root {
+      --bg:        #060608;
+      --accent:    #ff4a0e;
+      --accent2:   #ffb830;
+      --glow:      rgba(255, 74, 14, 0.18);
+      --text:      #e8e0d0;
+      --dim:       #5a5048;
+      --font-head: 'Orbitron', sans-serif;
+      --font-mono: 'Share Tech Mono', monospace;
+    }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-mono);
+      /* 스크롤 높이: 3섹션 */
+      height: 300vh;
+      overflow-x: hidden;
+    }
+
+    /* ── WebGL 캔버스 ───────────────────────────────── */
+    .webgl {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      z-index: 0;
+      display: block;
+    }
+
+    /* ── 로딩 오버레이 ──────────────────────────────── */
+    #loader {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      transition: opacity 0.8s ease;
+    }
+    #loader.hidden { opacity: 0; pointer-events: none; }
+
+    .loader-ring {
+      width: 64px; height: 64px;
+      border: 2px solid rgba(255,74,14,0.2);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .loader-text {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.3em;
+      color: var(--accent);
+      text-transform: uppercase;
+    }
+
+    /* ── UI 오버레이 레이어 ─────────────────────────── */
+    .ui-layer {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    /* 상단 헤더 */
+    .header {
+      position: absolute;
+      top: 32px; left: 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .header-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      letter-spacing: 0.4em;
+      color: var(--dim);
+      text-transform: uppercase;
+    }
+    .header-title {
+      font-family: var(--font-head);
+      font-size: 22px;
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      color: var(--text);
+      line-height: 1;
+    }
+    .header-title span { color: var(--accent); }
+
+    /* 우측 수직 텍스트 */
+    .side-label {
+      position: absolute;
+      right: 36px;
+      top: 50%;
+      transform: translateY(-50%) rotate(90deg);
+      transform-origin: center center;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 0.5em;
+      color: var(--dim);
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    /* 하단 힌트 */
+    .bottom-hint {
+      position: absolute;
+      bottom: 32px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      animation: fadeUpDown 2.2s ease-in-out infinite;
+    }
+    .bottom-hint span {
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 0.4em;
+      color: var(--dim);
+      text-transform: uppercase;
+    }
+    .scroll-arrow {
+      width: 1px; height: 28px;
+      background: linear-gradient(to bottom, var(--dim), transparent);
+    }
+    @keyframes fadeUpDown {
+      0%, 100% { opacity: 0.4; transform: translateX(-50%) translateY(0); }
+      50%       { opacity: 1;   transform: translateX(-50%) translateY(6px); }
+    }
+
+    /* 좌측 하단 좌표 HUD */
+    .hud {
+      position: absolute;
+      bottom: 32px; left: 40px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .hud-line {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--dim);
+      letter-spacing: 0.06em;
+    }
+    .hud-val { color: var(--accent2); }
+
+    /* 스캔라인 텍스처 오버레이 */
+    .scanlines {
+      position: fixed;
+      inset: 0;
+      z-index: 5;
+      pointer-events: none;
+      background: repeating-linear-gradient(
+        to bottom,
+        transparent 0px,
+        transparent 2px,
+        rgba(0,0,0,0.04) 2px,
+        rgba(0,0,0,0.04) 4px
+      );
+    }
+
+    /* 코너 데코레이션 */
+    .corner {
+      position: absolute;
+      width: 20px; height: 20px;
+      pointer-events: none;
+    }
+    .corner::before, .corner::after {
+      content: '';
+      position: absolute;
+      background: var(--accent);
+    }
+    .corner::before { width: 100%; height: 1px; top: 0; left: 0; }
+    .corner::after  { width: 1px; height: 100%; top: 0; left: 0; }
+    .corner.tr { top: 24px; right: 24px; transform: scaleX(-1); }
+    .corner.bl { bottom: 24px; left: 24px; transform: scaleY(-1); }
+    .corner.br { bottom: 24px; right: 24px; transform: scale(-1,-1); }
+    .corner.tl { top: 24px; left: 24px; }
+
+    /* GUI 패널 */
+    .gui-panel {
+      position: fixed;
+      top: 50%;
+      left: 40px;
+      transform: translateY(-50%);
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      pointer-events: all;
+    }
+    .gui-panel label {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 0.3em;
+      color: var(--dim);
+      text-transform: uppercase;
+    }
+    .gui-panel input[type="range"] {
+      -webkit-appearance: none;
+      width: 100px;
+      height: 2px;
+      background: rgba(255,74,14,0.2);
+      outline: none;
+      cursor: pointer;
+    }
+    .gui-panel input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      cursor: pointer;
+    }
+    .gui-panel .val-display {
+      color: var(--accent2);
+      font-size: 10px;
+    }
+
+    /* GUI 토글 버튼 */
+    #gui-toggle {
+      position: fixed;
+      top: 24px; right: 80px;
+      z-index: 21;
+      background: transparent;
+      border: 1px solid rgba(255,74,14,0.3);
+      color: var(--accent);
+      font-family: var(--font-mono);
+      font-size: 9px;
+      letter-spacing: 0.3em;
+      padding: 6px 10px;
+      cursor: pointer;
+      text-transform: uppercase;
+      pointer-events: all;
+      transition: background 0.2s;
+    }
+    #gui-toggle:hover { background: rgba(255,74,14,0.1); }
+  </style>
+</head>
+<body>
+
+  <!-- 로딩 화면 -->
+  <div id="loader">
+    <div class="loader-ring"></div>
+    <div class="loader-text">Initializing Voronoi Shatter&hellip;</div>
+  </div>
+
+  <!-- WebGL 캔버스 -->
+  <canvas class="webgl"></canvas>
+
+  <!-- 스캔라인 -->
+  <div class="scanlines"></div>
+
+  <!-- UI 레이어 -->
+  <div class="ui-layer">
+    <div class="header">
+      <div class="header-label">Voronoi Shatter — v2.0</div>
+      <div class="header-title">RETRO <span>BLACK</span> HOLE</div>
+    </div>
+
+    <div class="side-label">MOVE CURSOR TO SHATTER SURFACE</div>
+
+    <div class="corner tl"></div>
+    <div class="corner tr"></div>
+    <div class="corner bl"></div>
+    <div class="corner br"></div>
+
+    <div class="bottom-hint">
+      <span>Scroll to Explore</span>
+      <div class="scroll-arrow"></div>
+    </div>
+
+    <div class="hud">
+      <div class="hud-line">FRAGS <span class="hud-val" id="hud-frags">—</span></div>
+      <div class="hud-line">HOVER <span class="hud-val" id="hud-hover">0.000</span></div>
+    </div>
+  </div>
+
+  <!-- GUI 패널 -->
+  <button id="gui-toggle">⚙ PARAMS</button>
+  <div class="gui-panel" id="gui-panel" style="display:none;">
+    <label>Hover Radius <span class="val-display" id="v-radius">0.75</span>
+      <input type="range" id="sl-radius" min="0.1" max="2.0" step="0.01" value="0.75">
+    </label>
+    <label>Lift Distance <span class="val-display" id="v-lift">0.28</span>
+      <input type="range" id="sl-lift" min="0" max="1" step="0.01" value="0.28">
+    </label>
+    <label>Bloom Strength <span class="val-display" id="v-bloom">0.7</span>
+      <input type="range" id="sl-bloom" min="0" max="3" step="0.01" value="0.7">
+    </label>
+    <label>Exposure <span class="val-display" id="v-exp">1.0</span>
+      <input type="range" id="sl-exp" min="0" max="3" step="0.01" value="1.0">
+    </label>
+  </div>
+
+  <!-- ── Three.js (importmap) ──────────────────────────── -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.176.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.176.0/examples/jsm/"
+    }
+  }
+  </script>
+
+  <!-- GSAP (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js"></script>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader }    from 'three/addons/loaders/GLTFLoader.js';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass }    from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { ShaderPass }    from 'three/addons/postprocessing/ShaderPass.js';
+    import { FXAAShader }    from 'three/addons/shaders/FXAAShader.js';
+
+    gsap.registerPlugin(ScrollTrigger);
+
+    // ════════════════════════════════════════════════════
+    //  SCENE SETUP
+    // ════════════════════════════════════════════════════
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x060608);
+
+    // 스크롤 그룹 (카메라 기준 전체 움직임)
+    const scrollGroup = new THREE.Group();
+    scene.add(scrollGroup);
+
+    // 파편 + 와이어프레임을 담을 그룹 (자체 회전)
+    const modelGroup = new THREE.Group();
+    scrollGroup.add(modelGroup);
+
+    // ── 카메라 ───────────────────────────────────────────
+    const camera = new THREE.PerspectiveCamera(
+      45, window.innerWidth / window.innerHeight, 0.01, 200
+    );
+    camera.position.set(0, 0, 7);
+
+    // ── 렌더러 ───────────────────────────────────────────
+    const renderer = new THREE.WebGLRenderer({
+      canvas: document.querySelector('.webgl'),
+      antialias: true,
+    });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+
+    // ── 포스트프로세싱 ────────────────────────────────────
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.7, 0.4, 0.65
+    );
+    composer.addPass(bloomPass);
+
+    const fxaaPass = new ShaderPass(FXAAShader);
+    fxaaPass.uniforms['resolution'].value.set(
+      1 / window.innerWidth, 1 / window.innerHeight
+    );
+    composer.addPass(fxaaPass);
+
+    // ── OrbitControls (개발용, 기본 비활성) ───────────────
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = true;
+    controls.enabled = false;
+
+    // ── 라이팅 ───────────────────────────────────────────
+    scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+    const dirLight = new THREE.DirectionalLight(0xfff4e0, 2.8);
+    dirLight.position.set(3, 4, 5);
+    scene.add(dirLight);
+    const fillLight = new THREE.DirectionalLight(0xaabbff, 0.5);
+    fillLight.position.set(-4, -2, -3);
+    scene.add(fillLight);
+
+    // ── 텍스처 ───────────────────────────────────────────
+    const texLoader = new THREE.TextureLoader();
+    const diffuse  = texLoader.load('https://raw.githubusercontent.com/danielyl123/person/refs/heads/main/diffuse.jpg');
+    const normalTex = texLoader.load('https://raw.githubusercontent.com/danielyl123/person/refs/heads/main/normal.jpg');
+    const armTex   = texLoader.load('https://raw.githubusercontent.com/danielyl123/person/refs/heads/main/arm.jpg');
+    [diffuse, normalTex, armTex].forEach(t => {
+      t.repeat.set(2, 2);
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    });
+    diffuse.colorSpace = THREE.SRGBColorSpace;
+
+    // ════════════════════════════════════════════════════
+    //  UTILITY: Barycentric coords for wireframe shader
+    // ════════════════════════════════════════════════════
+    function addBarycentricCoords(geo) {
+      // 인덱스가 있을 경우 NonIndexed 로 전환
+      const g = geo.index ? geo.toNonIndexed() : geo;
+      const count = g.attributes.position.count;
+      const bary = new Float32Array(count * 3);
+      for (let i = 0; i < count; i += 3) {
+        bary[i*3]=1; bary[i*3+1]=0; bary[i*3+2]=0;
+        bary[(i+1)*3]=0; bary[(i+1)*3+1]=1; bary[(i+1)*3+2]=0;
+        bary[(i+2)*3]=0; bary[(i+2)*3+1]=0; bary[(i+2)*3+2]=1;
+      }
+      g.setAttribute('barycentric', new THREE.BufferAttribute(bary, 3));
+      return g;
+    }
+
+    // ── Barycentric 와이어프레임 ShaderMaterial ───────────
+   
+    const wireMaterial = new THREE.ShaderMaterial({
+      vertexShader: /* glsl */`
+        attribute vec3 barycentric;
+        varying vec3 vBary;
+        void main() {
+          vBary = barycentric;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */`
+        varying vec3 vBary;
+
+        float wireMask(vec3 b, float t) {
+          vec3 d = fwidth(b);
+          vec3 a = smoothstep(vec3(0.0), d * t, b);
+          return 1.0 - min(a.x, min(a.y, a.z));
+        }
+
+        void main() {
+   
+          float wf = wireMask(vBary, 1.6);
+
+          
+          vec3 col = vec3(0.0, 0.0, 0.0);
+
+          
+          col = mix(col, vec3(1.0, 1.0, 1.0), wf);
+
+         
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+      side: THREE.DoubleSide,
+      extensions: { derivatives: true },
+    });
+
+    // ════════════════════════════════════════════════════
+    //  UTILITY: Voronoi cell seed (UV space)
+    // ════════════════════════════════════════════════════
+    const FRAG_SCALE = 30; // 셀 밀도 (값이 클수록 파편이 많아짐)
+
+    function hash2(px, py) {
+      const a = Math.sin(px * 127.1 + py * 311.7) * 43758.5453;
+      const b = Math.sin(px * 269.5 + py * 183.3) * 43758.5453;
+      return [a - Math.floor(a), b - Math.floor(b)];
+    }
+
+    function cellSeed(u, v) {
+      const nu = Math.floor(u * FRAG_SCALE), nv = Math.floor(v * FRAG_SCALE);
+      const fu = u * FRAG_SCALE - nu, fv = v * FRAG_SCALE - nv;
+      let md = Infinity, bestU = nu, bestV = nv;
+      for (let j = -2; j <= 2; j++) {
+        for (let i = -2; i <= 2; i++) {
+          const o = hash2(nu + i, nv + j);
+          const ru = i + o[0] - fu, rv = j + o[1] - fv;
+          const d = ru*ru + rv*rv;
+          if (d < md) { md = d; bestU = nu+i+o[0]; bestV = nv+j+o[1]; }
+        }
+      }
+      return [bestU / FRAG_SCALE, bestV / FRAG_SCALE];
+    }
+
+    // ════════════════════════════════════════════════════
+    //  GLB 로드 → Voronoi 파편화 초기화
+    // ════════════════════════════════════════════════════
+    const loader = new GLTFLoader();
+    let fragments = [];
+    let rcMesh;            // 레이캐스터용 불투명 메시
+    let modelBounds;       // 모델 바운딩 박스
+
+    loader.load(
+      'retoblackholelogo2.glb',
+
+      // ─── onLoad ─────────────────────────────────────
+      (gltf) => {
+        // 1. 씬에서 메시 노드 추출 (주요 로고 메시만 사용)
+        let rawGeo = null;
+        gltf.scene.traverse(obj => {
+          // 첫 번째 로고 메시 (Sphere 제외)
+          if (obj.isMesh && !rawGeo && obj.name !== 'Sphere') {
+            // 월드 변환 적용하여 geometry 추출
+            obj.updateWorldMatrix(true, false);
+            rawGeo = obj.geometry.clone();
+            rawGeo.applyMatrix4(obj.matrixWorld);
+          }
+        });
+
+        if (!rawGeo) {
+          console.error('GLB에서 메시를 찾을 수 없습니다.');
+          document.querySelector('#loader .loader-text').textContent = 'ERROR: Mesh not found';
+          return;
+        }
+
+        // ── 2. CENTER & SCALE 자동 보정 ───────────────────
+        // 바운딩박스 계산
+        rawGeo.computeBoundingBox();
+        const bb = rawGeo.boundingBox;
+        const center = new THREE.Vector3();
+        bb.getCenter(center);
+        const size = new THREE.Vector3();
+        bb.getSize(size);
+        const maxDim = Math.max(size.x, size.y, size.z);
+
+        // 목표 크기: 카메라 z=7 에서 잘 보이도록 반지름 ~2 정도
+        const TARGET_SIZE = 4.0;
+        const scaleFactor = TARGET_SIZE / maxDim;
+
+        // 중심 이동 + 스케일 적용
+        rawGeo.translate(-center.x, -center.y, -center.z);
+        rawGeo.scale(scaleFactor, scaleFactor, scaleFactor);
+        rawGeo.computeBoundingBox();
+        modelBounds = rawGeo.boundingBox;
+
+        console.log(`모델 스케일 팩터: ${scaleFactor.toFixed(4)}, 최종 크기: ${(maxDim * scaleFactor).toFixed(3)}`);
+
+        // ── 3. Non-indexed geometry 변환 (파편화에 필요) ─────
+        const nonIndexed = rawGeo.index
+          ? rawGeo.toNonIndexed()
+          : rawGeo.clone();
+
+        // UV가 없으면 가상 UV 생성 (position → 구면좌표 매핑)
+        if (!nonIndexed.attributes.uv) {
+          const pos = nonIndexed.attributes.position.array;
+          const uvArr = new Float32Array((pos.length / 3) * 2);
+          for (let i = 0; i < pos.length / 3; i++) {
+            const x = pos[i*3], y = pos[i*3+1], z = pos[i*3+2];
+            const len = Math.sqrt(x*x + y*y + z*z) || 1;
+            uvArr[i*2]   = 0.5 + Math.atan2(z, x) / (Math.PI * 2);
+            uvArr[i*2+1] = 0.5 - Math.asin(Math.max(-1, Math.min(1, y/len))) / Math.PI;
+          }
+          nonIndexed.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+        }
+
+        // 노말 재계산 (toNonIndexed 후 필요)
+        if (!nonIndexed.attributes.normal) {
+          nonIndexed.computeVertexNormals();
+        }
+
+        rawGeo.dispose();
+
+        // ── 4. Barycentric 와이어프레임 메시 추가 ─────────────
+        const wireGeo = addBarycentricCoords(nonIndexed.clone());
+        const wireMesh = new THREE.Mesh(wireGeo, wireMaterial);
+        modelGroup.add(wireMesh);
+
+        // ── 5. Voronoi 파편화 ─────────────────────────────
+        const posArr  = nonIndexed.attributes.position.array;
+        const nrmArr  = nonIndexed.attributes.normal.array;
+        const uvArr   = nonIndexed.attributes.uv.array;
+        const tris    = posArr.length / 9; // 삼각형 개수
+
+        // (a) 각 삼각형의 UV 중심으로 셀 시드 계산 → 맵에 분류
+        const cellMap = new Map();
+        for (let t = 0; t < tris; t++) {
+          const uc = (uvArr[t*6]   + uvArr[t*6+2] + uvArr[t*6+4]) / 3;
+          const vc = (uvArr[t*6+1] + uvArr[t*6+3] + uvArr[t*6+5]) / 3;
+          const s  = cellSeed(uc, vc);
+          const k  = `${s[0].toFixed(9)}_${s[1].toFixed(9)}`;
+          if (!cellMap.has(k)) cellMap.set(k, { s, triList: [] });
+          cellMap.get(k).triList.push(t);
+        }
+
+        // (b) 파편 StandardMaterial
+        const fragMat = new THREE.MeshStandardMaterial({
+          map: diffuse, normalMap: normalTex, roughnessMap: armTex,
+          roughness: 1.0, metalness: 0.0,
+          side: THREE.DoubleSide,
+        });
+
+        // (c) 셀별 메시 생성
+        const TWO_PI = Math.PI * 2;
+        const SHRINK = 0.96; // 파편 간 약간의 틈
+
+        for (const { s: seed, triList } of cellMap.values()) {
+          if (!triList.length) continue;
+
+          const vc2 = triList.length * 3;
+          const pA  = new Float32Array(vc2 * 3);
+          const nA  = new Float32Array(vc2 * 3);
+          const uvA = new Float32Array(vc2 * 2);
+
+          // 파편의 위치 중심 (월드 평균)
+          let cx = 0, cy = 0, cz = 0;
+          for (const t of triList) {
+            for (let v = 0; v < 3; v++) {
+              cx += posArr[(t*3+v)*3];
+              cy += posArr[(t*3+v)*3+1];
+              cz += posArr[(t*3+v)*3+2];
+            }
+          }
+          cx /= vc2; cy /= vc2; cz /= vc2;
+
+          // 정점 데이터 수집 + 중심 기준으로 오프셋
+          let vi = 0;
+          for (const t of triList) {
+            for (let v = 0; v < 3; v++) {
+              const sv = t*3 + v;
+              pA[vi*3]   = (posArr[sv*3]   - cx) * SHRINK;
+              pA[vi*3+1] = (posArr[sv*3+1] - cy) * SHRINK;
+              pA[vi*3+2] = (posArr[sv*3+2] - cz) * SHRINK;
+              nA[vi*3]   = nrmArr[sv*3];
+              nA[vi*3+1] = nrmArr[sv*3+1];
+              nA[vi*3+2] = nrmArr[sv*3+2];
+              uvA[vi*2]  = uvArr[sv*2];
+              uvA[vi*2+1]= uvArr[sv*2+1];
+              vi++;
+            }
+          }
+
+          const geo = new THREE.BufferGeometry();
+          geo.setAttribute('position', new THREE.BufferAttribute(pA, 3));
+          geo.setAttribute('normal',   new THREE.BufferAttribute(nA, 3));
+          geo.setAttribute('uv',       new THREE.BufferAttribute(uvA, 2));
+
+          // 파편 표면 법선 (셀 중심에서 평균 노말)
+          const cellNormal = new THREE.Vector3(
+            nrmArr[triList[0]*9], nrmArr[triList[0]*9+1], nrmArr[triList[0]*9+2]
+          ).normalize();
+
+          // 회전축: 임의 tangent 기반
+          const rnd = hash2(seed[0]*137.53, seed[1]*137.53);
+          const up = Math.abs(cellNormal.z) < 0.9
+            ? new THREE.Vector3(0, 0, 1)
+            : new THREE.Vector3(0, 1, 0);
+          const tang   = new THREE.Vector3().crossVectors(cellNormal, up).normalize();
+          const bitang = new THREE.Vector3().crossVectors(cellNormal, tang);
+          const aa     = rnd[0] * TWO_PI;
+          const rotAxis = tang.clone()
+            .multiplyScalar(Math.cos(aa))
+            .addScaledVector(bitang, Math.sin(aa))
+            .normalize();
+
+          const mesh = new THREE.Mesh(geo, fragMat);
+          mesh.position.set(cx, cy, cz);
+          mesh.position.addScaledVector(cellNormal, 0.015);
+
+          mesh.userData = {
+            cellCenter: new THREE.Vector3(cx, cy, cz),
+            cellNormal,
+            rotAxis,
+            maxAngle: 0.7 + rnd[1] * 0.9,
+            lift: 0,
+          };
+
+          modelGroup.add(mesh);
+          fragments.push(mesh);
+        }
+
+        nonIndexed.dispose();
+
+        // ── 6. 레이캐스터용 불투명 메시 (모델 외곽 볼록 헐 대용) ──
+        // 원본 geometry를 보이지 않는 메시로 재사용
+        const rcGeo = rawGeo.clone ? rawGeo : new THREE.BufferGeometry();
+        // 간단히 sphere로 대체 (모델 크기에 맞춤)
+        const modelRadius = TARGET_SIZE * 0.5;
+        rcMesh = new THREE.Mesh(
+          new THREE.SphereGeometry(modelRadius, 32, 32),
+          new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
+        );
+        modelGroup.add(rcMesh);
+
+        document.getElementById('hud-frags').textContent = fragments.length;
+
+        // ── 7. 로더 숨기기 & 등장 애니메이션 ─────────────────
+        const loaderEl = document.getElementById('loader');
+        loaderEl.classList.add('hidden');
+        setTimeout(() => loaderEl.style.display = 'none', 900);
+
+        initAnimations();
+      },
+
+      // ─── onProgress ─────────────────────────────────
+      (xhr) => {
+        const pct = Math.round((xhr.loaded / xhr.total) * 100);
+        document.querySelector('#loader .loader-text').textContent =
+          `Loading Model… ${pct}%`;
+      },
+
+      // ─── onError ────────────────────────────────────
+      (err) => {
+        console.error('GLB 로드 실패:', err);
+        document.querySelector('#loader .loader-text').textContent =
+          'ERROR: Failed to load model';
+      }
+    );
+
+    // ════════════════════════════════════════════════════
+    //  MOUSE / RAYCASTER
+    // ════════════════════════════════════════════════════
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2(-999, -999);
+    window.addEventListener('mousemove', (e) => {
+      mouse.x =  (e.clientX / window.innerWidth)  * 2 - 1;
+      mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+    });
+
+    // ════════════════════════════════════════════════════
+    //  GUI 슬라이더 연결
+    // ════════════════════════════════════════════════════
+    const fragParams = {
+      hoverRadius:   0.75,
+      liftDist:      0.28,
+      liftSpeedUp:   0.15,
+      liftSpeedDown: 0.06,
+    };
+
+    function bindSlider(id, valId, obj, key, cb) {
+      const sl  = document.getElementById(id);
+      const vEl = document.getElementById(valId);
+      sl.addEventListener('input', () => {
+        const v = parseFloat(sl.value);
+        if (obj) obj[key] = v; else if (cb) cb(v);
+        vEl.textContent = v.toFixed(2);
+      });
+    }
+
+    bindSlider('sl-radius', 'v-radius', fragParams, 'hoverRadius');
+    bindSlider('sl-lift',   'v-lift',   fragParams, 'liftDist');
+    bindSlider('sl-bloom',  'v-bloom',  null, null, v => { bloomPass.strength = v; });
+    bindSlider('sl-exp',    'v-exp',    null, null, v => { renderer.toneMappingExposure = v; });
+
+    document.getElementById('gui-toggle').addEventListener('click', () => {
+      const p = document.getElementById('gui-panel');
+      p.style.display = p.style.display === 'none' ? 'flex' : 'none';
+    });
+
+    // ════════════════════════════════════════════════════
+    //  ANIMATION LOOP
+    // ════════════════════════════════════════════════════
+    const clock = new THREE.Clock();
+    let lastTime = 0;
+    const hover = { point: new THREE.Vector3(), active: 0 };
+    const _localHover = new THREE.Vector3();
+
+    function smoothstep(min, max, v) {
+      const t = Math.max(0, Math.min(1, (v - min) / (max - min)));
+      return t * t * (3 - 2 * t);
+    }
+
+    function tick() {
+      const elapsed = clock.getElapsedTime();
+      const delta   = elapsed - lastTime;
+      lastTime = elapsed;
+
+      controls.update();
+
+      // ─ 레이캐스트 (rcMesh가 준비된 후에만) ─
+      if (rcMesh) {
+        raycaster.setFromCamera(mouse, camera);
+        const hits = raycaster.intersectObject(rcMesh);
+        if (hits.length > 0) {
+          modelGroup.worldToLocal(_localHover.copy(hits[0].point));
+          hover.point.copy(_localHover);
+          hover.active = Math.min(hover.active + delta * 5, 1);
+        } else {
+          hover.active = Math.max(hover.active - delta * 2.5, 0);
+        }
+        document.getElementById('hud-hover').textContent =
+          hover.active.toFixed(3);
+      }
+
+      // ─ 파편 lift 애니메이션 ─
+      for (const frag of fragments) {
+        const { cellCenter, cellNormal, rotAxis, maxAngle } = frag.userData;
+        let target = 0;
+        if (hover.active > 0.01) {
+          const dist = cellCenter.distanceTo(hover.point);
+          target = (1 - smoothstep(0.4, fragParams.hoverRadius, dist)) * hover.active;
+        }
+        const speed = target > frag.userData.lift
+          ? fragParams.liftSpeedUp
+          : fragParams.liftSpeedDown;
+        frag.userData.lift = THREE.MathUtils.lerp(frag.userData.lift, target, speed);
+        const lift = frag.userData.lift;
+
+        frag.position.copy(cellCenter).addScaledVector(cellNormal, 0.015 + lift * fragParams.liftDist);
+        frag.quaternion.setFromAxisAngle(rotAxis, lift * maxAngle);
+      }
+
+      composer.render();
+      requestAnimationFrame(tick);
+    }
+
+    tick();
+
+    // ════════════════════════════════════════════════════
+    //  GSAP ANIMATIONS (모델 로드 후 호출)
+    // ════════════════════════════════════════════════════
+    function initAnimations() {
+      // 초기 상태
+      gsap.set(scrollGroup.position, { x: 0, y: 0, z: 0 });
+      gsap.set(scrollGroup.rotation, { x: 0.15, y: 0, z: 0 });
+
+      // 등장 애니메이션
+      gsap.from(scrollGroup.rotation, { y: Math.PI, duration: 2.4, ease: 'power3.out' });
+      gsap.from(scrollGroup.position, { y: -2, duration: 2.4, ease: 'power3.out' });
+
+      // 아이들 회전
+      const idleTween = gsap.to(modelGroup.rotation, {
+        y: Math.PI * 2, duration: 22, ease: 'none', repeat: -1, paused: true,
+      });
+      gsap.delayedCall(2.5, () => idleTween.play());
+
+      // 스크롤 타임라인
+      const scrollTl = gsap.timeline({
+        scrollTrigger: {
+          trigger: 'body',
+          start: 'top top',
+          end: 'bottom bottom',
+          scrub: 4.0,
+          onUpdate: self => {
+            if (self.progress > 0.02) idleTween.pause();
+            else idleTween.resume();
+          },
+        },
+      });
+
+      scrollTl
+        .to(scrollGroup.position, { x: -2.3, y: 0, z: 0, duration: 1, ease: 'power1.inOut' }, 0)
+        .to(scrollGroup.rotation, {
+          x: Math.PI * 0.5, y: -Math.PI * 0.6, z: Math.PI * 0.25,
+          duration: 1, ease: 'power1.inOut',
+        }, 0)
+        .to(scrollGroup.position, { x: 2.3, y: 0, z: 0, duration: 1, ease: 'power1.inOut' }, 1)
+        .to(scrollGroup.rotation, {
+          x: -Math.PI * 0.5, y: Math.PI * 0.6, z: -Math.PI * 0.25,
+          duration: 1, ease: 'power1.inOut',
+        }, 1);
+    }
+
+    // ════════════════════════════════════════════════════
+    //  RESIZE
+    // ════════════════════════════════════════════════════
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      composer.setSize(window.innerWidth, window.innerHeight);
+      fxaaPass.uniforms['resolution'].value.set(
+        1 / window.innerWidth, 1 / window.innerHeight
+      );
+    });
+  </script>
+</body>
+</html>
